@@ -338,8 +338,10 @@
   'use strict';
 
   const $ = (s) => document.querySelector(s);
-  const SERVICE = 0xFF00;
-  const UUID = { ssid: 0xFF01, pass: 0xFF02, cmd: 0xFF03, nets: 0xFF04 };
+  // UUIDs em texto completo: o Bluefy (iPhone) não aceita bem os aliases numéricos de 16 bits
+  const uuid16 = (n) => `0000${n.toString(16).padStart(4, '0')}-0000-1000-8000-00805f9b34fb`;
+  const SERVICE = uuid16(0xFF00);
+  const UUID = { ssid: uuid16(0xFF01), pass: uuid16(0xFF02), cmd: uuid16(0xFF03), nets: uuid16(0xFF04) };
   const LABEL = { ssid: 'FF01 ssid', pass: 'FF02 senha', cmd: 'FF03 cmd', nets: 'FF04 redes' };
   const DEVICE_NAME = 'SmartWatch';
   const MAX_NETS = 5;
@@ -450,7 +452,21 @@
     if (ch.writeValueWithResponse) await ch.writeValueWithResponse(bytes); else await ch.writeValue(bytes);
   }
 
-  const errText = (e) => e?.name === 'NetworkError' ? 'conexão BLE perdida' : (e?.message || String(e));
+  const errText = (e) => {
+    if (e?.name === 'NetworkError') return 'conexão BLE perdida';
+    const msg = e?.message ?? String(e);
+    // Alguns navegadores (Bluefy) devolvem só um código: mostra nome + código
+    return /^\d+$/.test(String(msg).trim()) ? `${e?.name || 'Erro'} (código ${msg})` : msg;
+  };
+  /** Executa um passo da conexão e diz qual deles falhou. */
+  async function step(label, fn) {
+    try { return await fn(); }
+    catch (e) {
+      const err = new Error(`${label}: ${errText(e)}`);
+      err.name = e?.name || 'Error';
+      throw err;
+    }
+  }
 
   async function connect({ all = false } = {}) {
     if (!checkSupport()) return;
@@ -461,7 +477,7 @@
           ? { acceptAllDevices: true, optionalServices: [SERVICE] }
           : { filters: [{ name: DEVICE_NAME }], optionalServices: [SERVICE] };
         log('sys', all ? 'Abrindo seletor com todos os dispositivos BLE…' : `Procurando "${DEVICE_NAME}"…`);
-        const dev = await navigator.bluetooth.requestDevice(opts);
+        const dev = await step('seleção do dispositivo', () => navigator.bluetooth.requestDevice(opts));
         if (S.device && S.device !== dev) S.device.removeEventListener('gattserverdisconnected', onDisconnected);
         S.device = dev;
         dev.addEventListener('gattserverdisconnected', onDisconnected);
@@ -477,17 +493,18 @@
 
   async function openGatt() {
     setConn('connecting', S.device.name || '');
-    const server = await S.device.gatt.connect();
+    const server = await step('conexão GATT', () => S.device.gatt.connect());
     log('sys', `GATT conectado (${S.device.name || S.device.id}).`);
     let svc;
     try { svc = await server.getPrimaryService(SERVICE); }
-    catch (e) { throw new Error('serviço 0xFF00 não encontrado — o provisioning está ativo no relógio?'); }
+    catch (e) { throw new Error(`serviço 0xFF00 não encontrado (${errText(e)}). O provisioning está ativo no relógio?`); }
     const chars = {};
-    for (const [k, u] of Object.entries(UUID)) chars[k] = await svc.getCharacteristic(u);
+    for (const [k, u] of Object.entries(UUID)) chars[k] = await step(`característica ${LABEL[k]}`, () => svc.getCharacteristic(u));
     S.chars = chars;
     chars.cmd.addEventListener('characteristicvaluechanged', onNotify);
-    await chars.cmd.startNotifications();
-    log('sys', 'Notificações de 0xFF03 ativas.');
+    // Sem notificações a página ainda envia SSID/senha; só não acompanha o status em tempo real
+    try { await chars.cmd.startNotifications(); log('sys', 'Notificações de 0xFF03 ativas.'); }
+    catch (e) { log('err', 'Notificações de 0xFF03 indisponíveis: ' + errText(e)); }
     setConn('connected', S.device.name || '');
     await refreshNetworks();
   }
