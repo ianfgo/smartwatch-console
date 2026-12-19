@@ -69,6 +69,8 @@
     border: 1px solid rgba(255,69,58,.45); background: rgba(255,69,58,.08);
   }
   .banner b { color: var(--bad); }
+  .banner a { color: var(--acc); }
+  .banner button { font: 600 12.5px var(--ui); color: var(--tx); background: var(--s3); border: 1px solid var(--line2); border-radius: 8px; padding: 4px 10px; cursor: pointer; }
   .banner code { font: 500 12.5px var(--mono); background: rgba(255,255,255,.08); padding: 2px 6px; border-radius: 6px; }
 
   /* ── Layout ─────────────────────────────────────────────── */
@@ -393,6 +395,19 @@
     el.banner.hidden = ok;
     if (!ok) {
       el.pill.className = 'pill bad'; el.pill.textContent = 'Web Bluetooth indisponível';
+      const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      if (ios) {
+        el.banner.innerHTML = '<b>No iPhone, Safari e Chrome não têm Web Bluetooth</b> (limitação da Apple: todo navegador do iOS usa o WebKit). ' +
+          'Instale o <a href="https://apps.apple.com/app/id1492822055" target="_blank" rel="noopener">Bluefy – Web BLE Browser</a> (grátis) e abra esta mesma página nele. ' +
+          '<button type="button" id="copyUrl" style="margin-left:6px">Copiar link</button>';
+        const b = document.getElementById('copyUrl');
+        b.addEventListener('click', async () => {
+          try { await navigator.clipboard.writeText(location.href); b.textContent = 'Link copiado'; }
+          catch { b.textContent = location.href; }
+        });
+        el.connect.disabled = el.all.disabled = true;
+        return false;
+      }
       el.banner.innerHTML = '<b>Este navegador não expõe Web Bluetooth.</b> Use Chrome ou Edge no PC. Se já estiver usando, abra a página por HTTPS (versão publicada na Vercel) ou por <code>http://localhost</code> (ex.: <code>python -m http.server</code> nesta pasta) — Web Bluetooth exige contexto seguro.';
       el.connect.disabled = el.all.disabled = true;
       return false;
